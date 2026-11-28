@@ -86,11 +86,12 @@
   },
   "136": {
     "inputs": {
-      "clip_name": "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
-      "type": "wan",
-      "device": "default"
+      "model_name": "umt5-xxl-enc-bf16.safetensors",
+      "precision": "bf16",
+      "load_device": "offload_device", 
+      "quantization": "disabled"
     },
-    "class_type": "CLIPLoader",
+    "class_type": "LoadWanVideoT5TextEncoder",
     "_meta": {
       "title": "WanVideo T5 Text Encoder Loader"
     }
