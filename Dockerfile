@@ -55,8 +55,8 @@ RUN cd /ComfyUI/custom_nodes && \
     git clone https://github.com/yolain/ComfyUI-Easy-Use && \
     cd ComfyUI-Easy-Use && pip3 install --no-cache-dir -r requirements.txt
 
-# Download ALL models in parallel (~36GB baked into image to avoid NV dependency)
-# Base diffusion models (2x ~7.5GB fp8), text encoder (~6.7GB), VAE (~1GB),
+# Download ALL models in parallel (~47GB baked into image to avoid NV dependency)
+# Base diffusion models (2x ~7.5GB fp8), text encoders (~6.7GB fp8 + ~11.4GB bf16), VAE (~1GB),
 # clip_vision (~1.2GB), upscaler (~64MB), 2x Lightning LoRAs (~1.3GB)
 RUN mkdir -p /ComfyUI/models/diffusion_models /ComfyUI/models/text_encoders \
     /ComfyUI/models/upscale_models /ComfyUI/models/clip_vision \
@@ -77,13 +77,16 @@ RUN mkdir -p /ComfyUI/models/diffusion_models /ComfyUI/models/text_encoders \
         https://huggingface.co/Kijai/WanVideo_comfy/resolve/main/LoRAs/Wan22_Lightx2v/Wan_2_2_I2V_A14B_HIGH_lightx2v_4step_lora_v1030_rank_64_bf16.safetensors & P7=$! ; \
     curl -fL -o /ComfyUI/models/loras/LOW/Wan2.2_i2v_A14b_low_noise_lora_rank64_lightx2v_4step_1022.safetensors \
         https://huggingface.co/lightx2v/Wan2.2-Distill-Loras/resolve/main/wan2.2_i2v_A14b_low_noise_lora_rank64_lightx2v_4step_1022.safetensors & P8=$! ; \
-    wait $P1 && wait $P2 && wait $P3 && wait $P4 && wait $P5 && wait $P6 && wait $P7 && wait $P8 && \
+            curl -fL -o /ComfyUI/models/text_encoders/umt5-xxl-enc-bf16.safetensors \
+            https://huggingface.co/Kijai/WanVideo_comfy/resolve/main/umt5-xxl-enc-bf16.safetensors & P9=$! ; \
+    wait $P1 && wait $P2 && wait $P3 && wait $P4 && wait $P5 && wait $P6 && wait $P7 && wait $P8 && wait $P9 && \
     echo "All model downloads complete"
 
 # Verify critical model downloads (including base diffusion models)
 RUN test -s /ComfyUI/models/diffusion_models/Wan2_2-I2V-A14B-HIGH_fp8_e4m3fn_scaled_KJ.safetensors && \
     test -s /ComfyUI/models/diffusion_models/Wan2_2-I2V-A14B-LOW_fp8_e4m3fn_scaled_KJ.safetensors && \
     test -s /ComfyUI/models/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors && \
+    test -s /ComfyUI/models/text_encoders/umt5-xxl-enc-bf16.safetensors && \
     test -s /ComfyUI/models/clip_vision/clip_vision_h.safetensors && \
     test -s /ComfyUI/models/vae/Wan2_1_VAE_bf16.safetensors && \
     echo "All baked model downloads verified"
