@@ -352,7 +352,7 @@ def process_request(job_input: dict) -> dict:
     quality = str(job_input.get("quality", "standard")).lower()
     if quality == "high":
         for _node in ("279", "553"):
-            workflow[_node]["inputs"]["lora_0"] = "None"
+            workflow[_node]["inputs"]["lora_0"] = "none"
             workflow[_node]["inputs"]["strength_0"] = 0
         logger.info("Quality=high: lightx2v LoRAs disabled (nodes 279/553 lora_0=None, strength_0=0)")
     # Audio (optional, default off): MMAudio generates foley audio from the
