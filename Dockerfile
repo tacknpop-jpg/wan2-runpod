@@ -54,8 +54,11 @@ RUN cd /ComfyUI/custom_nodes && \
 RUN cd /ComfyUI/custom_nodes && \
     git clone https://github.com/yolain/ComfyUI-Easy-Use && \
     cd ComfyUI-Easy-Use && pip3 install --no-cache-dir -r requirements.txt
+RUN cd /ComfyUI/custom_nodes && \ 
+    git clone https://github.com/kijai/ComfyUI-MMAudio && \ 
+    cd ComfyUI-MMAudio && pip3 install --no-cache-dir -r requirements.txt
 
-# Download ALL models in parallel (~47GB baked into image to avoid NV dependency)
+# Download ALL models in parallel (~47GB baked into image to avoid NV dependency; +~7GB MMAudio below)
 # Base diffusion models (2x ~7.5GB fp8), text encoders (~6.7GB fp8 + ~11.4GB bf16), VAE (~1GB),
 # clip_vision (~1.2GB), upscaler (~64MB), 2x Lightning LoRAs (~1.3GB)
 RUN mkdir -p /ComfyUI/models/diffusion_models /ComfyUI/models/text_encoders \
@@ -82,13 +85,31 @@ RUN mkdir -p /ComfyUI/models/diffusion_models /ComfyUI/models/text_encoders \
     wait $P1 && wait $P2 && wait $P3 && wait $P4 && wait $P5 && wait $P6 && wait $P7 && wait $P8 && wait $P9 && \
     echo "All model downloads complete"
 
+# MMAudio (optional audio): fp16 44k weights + BigVGAN v2 44k vocoder.
+# The pack auto-downloads the vocoder at runtime if absent; pre-seed it here
+# with the same snapshot_download call the node uses, so jobs never download.
+RUN mkdir -p /ComfyUI/models/mmaudio && \ 
+    curl -fL -o /ComfyUI/models/mmaudio/mmaudio_large_44k_v2_fp16.safetensors \ 
+    https://huggingface.co/Kijai/MMAudio_safetensors/resolve/main/mmaudio_large_44k_v2_fp16.safetensors && \ 
+    curl -fL -o /ComfyUI/models/mmaudio/mmaudio_vae_44k_fp16.safetensors \ 
+    https://huggingface.co/Kijai/MMAudio_safetensors/resolve/main/mmaudio_vae_44k_fp16.safetensors && \ 
+    curl -fL -o /ComfyUI/models/mmaudio/mmaudio_synchformer_fp16.safetensors \ 
+    https://huggingface.co/Kijai/MMAudio_safetensors/resolve/main/mmaudio_synchformer_fp16.safetensors && \ 
+    curl -fL -o /ComfyUI/models/mmaudio/apple_DFN5B-CLIP-ViT-H-14-384_fp16.safetensors \ 
+    https://huggingface.co/Kijai/MMAudio_safetensors/resolve/main/apple_DFN5B-CLIP-ViT-H-14-384_fp16.safetensors && \ 
+    python3 -c "from huggingface_hub import snapshot_download; snapshot_download(repo_id='nvidia/bigvgan_v2_44khz_128band_512x', local_dir='/ComfyUI/models/mmaudio/nvidia/bigvgan_v2_44khz_128band_512x', ignore_patterns=['*3m*'])"
 # Verify critical model downloads (including base diffusion models)
 RUN test -s /ComfyUI/models/diffusion_models/Wan2_2-I2V-A14B-HIGH_fp8_e4m3fn_scaled_KJ.safetensors && \
     test -s /ComfyUI/models/diffusion_models/Wan2_2-I2V-A14B-LOW_fp8_e4m3fn_scaled_KJ.safetensors && \
     test -s /ComfyUI/models/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors && \
     test -s /ComfyUI/models/text_encoders/umt5-xxl-enc-bf16.safetensors && \
     test -s /ComfyUI/models/clip_vision/clip_vision_h.safetensors && \
-    test -s /ComfyUI/models/vae/Wan2_1_VAE_bf16.safetensors && \
+    test -s /ComfyUI/models/vae/Wan2_1_VAE_bf16.safetensors && \ 
+    test -s /ComfyUI/models/mmaudio/mmaudio_large_44k_v2_fp16.safetensors && \ 
+    test -s /ComfyUI/models/mmaudio/mmaudio_vae_44k_fp16.safetensors && \ 
+    test -s /ComfyUI/models/mmaudio/mmaudio_synchformer_fp16.safetensors && \ 
+    test -s /ComfyUI/models/mmaudio/apple_DFN5B-CLIP-ViT-H-14-384_fp16.safetensors && \ 
+    test -s /ComfyUI/models/mmaudio/nvidia/bigvgan_v2_44khz_128band_512x/bigvgan_generator.pt && \
     echo "All baked model downloads verified"
 
 # Copy our handler, workflow, and config
