@@ -31,6 +31,9 @@ Workflow node map (wan22_i2v.json):
   612  WanVideoDecode      — decode latents to frames
   129  WanVideoVAELoader   — VAE model
   131  VHS_VideoCombine    — encode frames to mp4
+700  MMAudioModelLoader       — MMAudio large 44k (audio only)
+701  MMAudioFeatureUtilsLoader — VAE/synchformer/CLIP (audio only)
+702  MMAudioSampler          — audio from frames 613 (audio only)
 """
 
 import os
@@ -99,6 +102,10 @@ def validate_input(job_input: dict) -> tuple[dict, str | None]:
     quality = job_input.get("quality", "standard")
     if quality not in ("standard", "high"):
         errors.append(f"Invalid quality: {quality} (must be 'standard' or 'high')")
+    if "audio" in job_input and not isinstance(job_input["audio"], bool):
+        errors.append("audio must be a boolean")
+    if "audio_prompt" in job_input and not isinstance(job_input["audio_prompt"], str):
+        errors.append("audio_prompt must be a string")
     if not isinstance(cfg, (int, float)) or cfg < 0:
         errors.append(f"Invalid cfg: {cfg}")
 
@@ -197,7 +204,7 @@ def get_history(prompt_id: str) -> dict:
         return json.loads(resp.read())
 
 
-def get_videos(ws, prompt: dict) -> dict:
+def get_videos(ws, prompt: dict, with_names: bool = False) -> dict:
     """Submit prompt, wait for completion via websocket, return video data."""
     resp = queue_prompt(prompt)
     prompt_id = resp["prompt_id"]
@@ -226,7 +233,7 @@ def get_videos(ws, prompt: dict) -> dict:
             for video in node_output["gifs"]:
                 with open(video["fullpath"], "rb") as f:
                     video_data = base64.b64encode(f.read()).decode("utf-8")
-                output_videos.setdefault(node_id, []).append(video_data)
+                output_videos.setdefault(node_id, []).append((video.get("filename", ""), video_data) if with_names else video_data)
 
     return output_videos
 
@@ -348,6 +355,24 @@ def process_request(job_input: dict) -> dict:
             workflow[_node]["inputs"]["lora_0"] = "None"
             workflow[_node]["inputs"]["strength_0"] = 0
         logger.info("Quality=high: lightx2v LoRAs disabled (nodes 279/553 lora_0=None, strength_0=0)")
+    # Audio (optional, default off): MMAudio generates foley audio from the
+    # interpolated frames (node 613) and feeds it to node 131, so the saved
+    # mp4 contains an audio track. When audio is false/absent, no audio
+    # nodes are added and the submitted workflow is unchanged.
+    # NOTE: MMAudio's process_video_tensor slices the frame tensor at
+    # 8 fps (CLIP) / 25 fps (synchformer), so for 32 fps input its
+    # conditioning covers mainly the early part of the clip; the audio
+    # duration still matches the video (length/16 s: Wan frames are 16 fps,
+    # RIFE x2 -> 32 fps at node 131, same duration).
+    audio_enabled = bool(job_input.get("audio", False))
+    if audio_enabled:
+        audio_prompt = job_input.get("audio_prompt") or prompt_text
+        audio_duration = length / 16.0
+        workflow["700"] = {"inputs": {"mmaudio_model": "mmaudio_large_44k_v2_fp16.safetensors", "base_precision": "fp16"}, "class_type": "MMAudioModelLoader"}
+        workflow["701"] = {"inputs": {"vae_model": "mmaudio_vae_44k_fp16.safetensors", "precision": "fp16", "synchformer_model": "mmaudio_synchformer_fp16.safetensors", "clip_model": "apple_DFN5B-CLIP-ViT-H-14-384_fp16.safetensors", "mode": "44k"}, "class_type": "MMAudioFeatureUtilsLoader"}
+        workflow["702"] = {"inputs": {"mmaudio_model": ["700", 0], "feature_utils": ["701", 0], "duration": audio_duration, "steps": 25, "cfg": 4.5, "seed": seed, "prompt": audio_prompt, "negative_prompt": "", "mask_away_clip": False, "force_offload": True, "images": ["613", 0]}, "class_type": "MMAudioSampler"}
+        workflow["131"]["inputs"]["audio"] = ["702", 0]
+        logger.info("Audio enabled: MMAudio duration=%.2fs prompt=%r", audio_duration, audio_prompt)
     # 5. Connect to ComfyUI and run
     ws_url = f"ws://{server_address}:8188/ws?clientId={client_id}"
     http_url = f"http://{server_address}:8188/"
@@ -376,7 +401,7 @@ def process_request(job_input: dict) -> dict:
             time.sleep(5)
 
     try:
-        videos = get_videos(ws, workflow)
+        videos = get_videos(ws, workflow, with_names=True)
     except RuntimeError as e:
         logger.error("Generation failed: %s", e)
         return {"error": str(e)}
@@ -386,7 +411,13 @@ def process_request(job_input: dict) -> dict:
     # 6. Return result
     for node_id in videos:
         if videos[node_id]:
-            logger.info("Video generated successfully from node %s", node_id)
-            return {"video": videos[node_id][0]}
+            chosen = videos[node_id][0]
+            if audio_enabled:
+                for entry in videos[node_id]:
+                    if "-audio" in entry[0]:
+                        chosen = entry
+                        break
+            logger.info("Video generated successfully from node %s (%s)", node_id, chosen[0])
+            return {"video": chosen[1]}
 
     return {"error": "No video output produced. Check ComfyUI logs for details."}
