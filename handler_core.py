@@ -15,8 +15,8 @@ Workflow node map (wan22_i2v.json):
   549  WanVideoModelLoader — LOW noise diffusion model
   525  BlockSwap           — VRAM optimization (block swap to CPU)
   555  WanVideoSetBlockSwap— apply block swap to HIGH model
-  279  WanVideoLoraSelectMulti — HIGH noise LoRAs (lora_0=lightx2v, lora_1-4=user)
-  553  WanVideoLoraSelectMulti — LOW noise LoRAs  (lora_0=lightx2v, lora_1-4=user)
+  279  WanVideoLoraSelectMulti — HIGH noise LoRAs (lora_0=lightx2v (disabled when quality='high'), lora_1-4=user)
+  553  WanVideoLoraSelectMulti — LOW noise LoRAs  (lora_0=lightx2v (disabled when quality='high'), lora_1-4=user)
   556  WanVideoSetLoRAs    — apply HIGH LoRAs to model
   552  WanVideoSetLoRAs    — apply LOW LoRAs to model
   541  WanVideoI2VEncode   — encode start image + CLIP
@@ -96,6 +96,9 @@ def validate_input(job_input: dict) -> tuple[dict, str | None]:
         errors.append(f"Invalid steps: {steps} (must be 1-100)")
 
     cfg = job_input.get("cfg", 2.0)
+    quality = job_input.get("quality", "standard")
+    if quality not in ("standard", "high"):
+        errors.append(f"Invalid quality: {quality} (must be 'standard' or 'high')")
     if not isinstance(cfg, (int, float)) or cfg < 0:
         errors.append(f"Invalid cfg: {cfg}")
 
@@ -336,6 +339,15 @@ def process_request(job_input: dict) -> dict:
             workflow["553"]["inputs"][f"strength_{slot}"] = low_weight
             logger.info("LoRA %d LOW: %s (weight=%.2f)", slot, low_name, low_weight)
 
+    # Quality: high mode disables the built-in lightx2v speed LoRAs
+    # (lora_0 on nodes 279 HIGH / 553 LOW) so sampling runs on the base
+    # Wan 2.2 model; standard mode leaves the workflow untouched.
+    quality = str(job_input.get("quality", "standard")).lower()
+    if quality == "high":
+        for _node in ("279", "553"):
+            workflow[_node]["inputs"]["lora_0"] = "None"
+            workflow[_node]["inputs"]["strength_0"] = 0
+        logger.info("Quality=high: lightx2v LoRAs disabled (nodes 279/553 lora_0=None, strength_0=0)")
     # 5. Connect to ComfyUI and run
     ws_url = f"ws://{server_address}:8188/ws?clientId={client_id}"
     http_url = f"http://{server_address}:8188/"
